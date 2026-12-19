@@ -21,12 +21,7 @@
     editingMessageId: null,
     recognition: null,
     isListening: false,
-    orbController: null,
-    backendHealth: {
-      online: false,
-      geminiConfigured: false,
-      model: null
-    }
+    orbController: null
   };
 
   // Cached DOM References
@@ -95,25 +90,6 @@
     renderMainView();
     bindEvents();
     autoResizeTextarea();
-    refreshBackendHealth();
-  }
-
-  async function refreshBackendHealth() {
-    try {
-      const data = await Gemini.checkHealth(false);
-      state.backendHealth = {
-        online: Boolean(data && data.status === 'ok'),
-        geminiConfigured: Boolean(data && data.geminiConfigured),
-        model: data && data.model ? data.model : null
-      };
-    } catch {
-      state.backendHealth = {
-        online: false,
-        geminiConfigured: false,
-        model: null
-      };
-    }
-    syncProfileAndStatusUI();
   }
 
   /* ------------------------------------------------------------------------
@@ -205,9 +181,9 @@
 
   function syncProfileAndStatusUI() {
     const { displayName } = state.settings;
-    const modelId = state.backendHealth.model || Storage.getEffectiveModel(state.settings);
+    const modelId = Storage.getEffectiveModel(state.settings);
     const modelLabel = Storage.formatModelLabel(modelId);
-    const isReady = Boolean(state.backendHealth.online && state.backendHealth.geminiConfigured);
+    const hasKey = Boolean(Storage.getEffectiveApiKey(state.settings));
 
     const cleanName = (displayName || 'Creator').trim() || 'Creator';
     dom.profileName.textContent = cleanName;
@@ -215,15 +191,13 @@
     dom.profileModelLabel.textContent = modelLabel;
     dom.geminiBadgeText.textContent = modelLabel;
 
-    const statusTitle = isReady
-      ? `Backend connected · ${modelLabel}`
-      : state.backendHealth.online
-        ? 'Backend running · Add GEMINI_API_KEY in .env'
-        : 'Backend offline · Start server on port 5000';
+    const statusTitle = hasKey
+      ? `Connected · ${modelLabel}`
+      : 'API key required — click to configure in Settings or api-config.js';
 
-    dom.sidebarStatusDot.classList.toggle('is-ready', isReady);
+    dom.sidebarStatusDot.classList.toggle('is-ready', hasKey);
     dom.sidebarStatusDot.title = statusTitle;
-    dom.geminiBadgeDot.classList.toggle('is-ready', isReady);
+    dom.geminiBadgeDot.classList.toggle('is-ready', hasKey);
     dom.geminiStatusBadge.title = statusTitle;
   }
 
@@ -376,9 +350,6 @@
     if (idx === -1) return;
     state.conversations.splice(idx, 1);
     Storage.saveConversations(state.conversations);
-
-    // Clear conversation history on backend (non-blocking)
-    Gemini.resetConversation(chatId).catch(() => {});
 
     if (state.activeChatId === chatId) {
       abortActiveStream();
@@ -619,17 +590,28 @@
     await runAssistantTurn(conv);
   }
 
-  async function runAssistantTurn(conv, options = {}) {
-    const { isRegenerate = false, lastUserMessage = null } = options;
-    const modelId = state.backendHealth.model || Storage.getEffectiveModel(state.settings);
+  async function runAssistantTurn(conv) {
+    const modelId = Storage.getEffectiveModel(state.settings);
     const modelLabel = Storage.formatModelLabel(modelId);
 
-    // Build history context prior to this assistant turn
-    const allCleanMessages = conv.messages.filter((m) => !m.isError && !m.isSetupCard);
-    const lastMsg = lastUserMessage || allCleanMessages[allCleanMessages.length - 1];
-    const priorHistory = isRegenerate
-      ? allCleanMessages
-      : allCleanMessages.slice(0, -1);
+    // If no API key configured in Settings or api-config.js, show inline setup card
+    if (!Storage.getEffectiveApiKey(state.settings)) {
+      const setupMsg = {
+        id: Storage.generateId('msg'),
+        role: 'assistant',
+        isSetupCard: true,
+        content: '',
+        timestamp: Date.now()
+      };
+      conv.messages.push(setupMsg);
+      Storage.saveConversations(state.conversations);
+      updateAssistantMessageDom(setupMsg, false);
+      scrollToBottom(true);
+      return;
+    }
+
+    // Build full multi-turn conversation history prior to this assistant turn
+    const contextMessages = conv.messages.filter((m) => !m.isError && !m.isSetupCard);
 
     const assistantMsg = {
       id: Storage.generateId('msg'),
@@ -671,29 +653,11 @@
     };
 
     try {
-      const responseData = isRegenerate
-        ? await Gemini.regenerate({
-            conversationId: conv.id,
-            history: priorHistory,
-            settings: state.settings,
-            signal: state.abortController.signal
-          })
-        : await Gemini.sendMessage({
-            conversationId: conv.id,
-            message: lastMsg ? lastMsg.content : '',
-            attachments: lastMsg ? lastMsg.attachments || [] : [],
-            history: priorHistory,
-            settings: state.settings,
-            signal: state.abortController.signal
-          });
-
-      if (responseData.model) {
-        assistantMsg.model = Storage.formatModelLabel(responseData.model);
-        state.backendHealth.online = true;
-        state.backendHealth.geminiConfigured = true;
-        state.backendHealth.model = responseData.model;
-        syncProfileAndStatusUI();
-      }
+      const responseData = await Gemini.generate({
+        messages: contextMessages,
+        settings: state.settings,
+        signal: state.abortController.signal
+      });
 
       const finalText = responseData.reply || '_No text was returned by Gemini._';
       await animateTextReveal(finalText, state.abortController.signal);
@@ -712,13 +676,15 @@
           renderMessagesList(conv);
         }
         showToast('Generation stopped');
+      } else if (err.code === 'MISSING_API_KEY') {
+        assistantMsg.isSetupCard = true;
+        updateAssistantMessageDom(assistantMsg, false);
       } else {
         assistantMsg.isError = true;
         assistantMsg.content = err.message || 'Could not complete the request.';
         Storage.saveConversations(state.conversations);
         updateAssistantMessageDom(assistantMsg, false);
         showToast(err.code === 'RATE_LIMITED' ? 'MANDY rate limit reached' : 'MANDY request failed', 'error');
-        refreshBackendHealth();
       }
     } finally {
       state.isStreaming = false;
@@ -735,11 +701,10 @@
     const idx = conv.messages.findIndex((m) => m.id === msgId);
     if (idx <= 0) return;
 
-    // Remove this assistant message and anything after it, then ask backend to regenerate
     conv.messages = conv.messages.slice(0, idx);
     Storage.saveConversations(state.conversations);
     renderMessagesList(conv);
-    await runAssistantTurn(conv, { isRegenerate: true });
+    await runAssistantTurn(conv);
   }
 
   async function saveEditedMessage(msgId) {
@@ -914,21 +879,27 @@
      ------------------------------------------------------------------------ */
   function openSettingsModal() {
     const s = state.settings;
-    // API key lives securely in the backend .env (never in browser storage)
-    dom.apiKeyInput.value = '';
-    dom.apiKeyInput.disabled = true;
-    dom.apiKeyInput.placeholder = 'Managed securely in server .env';
-    dom.toggleApiKeyVisBtn.disabled = true;
-    dom.toggleApiKeyVisBtn.textContent = 'Server';
+    dom.apiKeyInput.disabled = false;
+    dom.apiKeyInput.value = s.apiKey || '';
+    dom.apiKeyInput.type = 'password';
+    dom.apiKeyInput.placeholder =
+      window.MANDY_CONFIG && window.MANDY_CONFIG.GEMINI_API_KEY
+        ? 'Using key from api-config.js (or enter override)'
+        : 'AIzaSy...';
+    dom.toggleApiKeyVisBtn.disabled = false;
+    dom.toggleApiKeyVisBtn.textContent = 'Show';
 
-    const presetModels = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-pro'];
-    const activeModel = state.backendHealth.model || s.model;
-    if (presetModels.includes(activeModel)) {
-      dom.modelSelect.value = activeModel;
+    const presetModels = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.5-flash',
+      'gemini-3.1-flash-lite'
+    ];
+    if (presetModels.includes(s.model)) {
+      dom.modelSelect.value = s.model;
       dom.customModelGroup.classList.add('hidden');
     } else {
       dom.modelSelect.value = 'custom';
-      dom.customModelInput.value = activeModel || '';
+      dom.customModelInput.value = s.customModel || s.model || '';
       dom.customModelGroup.classList.remove('hidden');
     }
 
@@ -952,13 +923,14 @@
   function saveSettingsFromModal() {
     const modelChoice = dom.modelSelect.value;
     const nextSettings = {
+      apiKey: dom.apiKeyInput.value.trim(),
       model: modelChoice,
       customModel: dom.customModelInput.value.trim(),
       displayName: dom.displayNameInput.value.trim() || 'Creator',
       temperature: parseFloat(dom.temperatureSlider.value),
       systemInstruction: dom.systemPromptInput.value.trim(),
       streaming: dom.streamingToggle.checked,
-      theme: state.settings.theme || 'light'
+      theme: state.settings.theme || 'dark'
     };
 
     state.settings = Storage.saveSettings(nextSettings);
@@ -968,16 +940,21 @@
   }
 
   async function runConnectionTest() {
+    const key = dom.apiKeyInput.value.trim();
+    const model =
+      dom.modelSelect.value === 'custom'
+        ? dom.customModelInput.value.trim()
+        : dom.modelSelect.value;
+
     dom.apiTestStatus.className = 'api-test-status is-pending';
-    dom.apiTestStatus.textContent = 'Checking MANDY server and Gemini API...';
+    dom.apiTestStatus.textContent = 'Testing connection to Gemini API...';
     dom.apiTestStatus.classList.remove('hidden');
     dom.testApiKeyBtn.disabled = true;
 
-    const result = await Gemini.testConnection();
+    const result = await Gemini.testConnection(key, model);
     dom.testApiKeyBtn.disabled = false;
     dom.apiTestStatus.className = `api-test-status ${result.ok ? 'is-ok' : 'is-err'}`;
     dom.apiTestStatus.textContent = result.message;
-    refreshBackendHealth();
   }
 
   /* ------------------------------------------------------------------------
@@ -1099,10 +1076,6 @@
         return;
       }
       abortActiveStream();
-      // Reset all conversations on the backend cleanly
-      for (const c of state.conversations) {
-        Gemini.resetConversation(c.id).catch(() => {});
-      }
       state.conversations = [];
       state.activeChatId = null;
       Storage.saveConversations([]);
@@ -1180,13 +1153,26 @@
       }
     });
 
-    // Legacy inline key submit redirected to backend settings (never stores key in browser)
-    dom.messagesList.addEventListener('submit', (e) => {
+    // Inline API Key Setup Form Submission (stored locally in browser localStorage)
+    dom.messagesList.addEventListener('submit', async (e) => {
       const form = e.target.closest('[data-action="inline-key-form"]');
       if (!form) return;
       e.preventDefault();
-      showToast('Add GEMINI_API_KEY in server .env and restart the backend', 'info');
-      openSettingsModal();
+      const input = form.querySelector('input');
+      const key = input ? input.value.trim() : '';
+      if (!key) return;
+
+      state.settings = Storage.saveSettings({ ...state.settings, apiKey: key });
+      syncProfileAndStatusUI();
+      showToast('Gemini API key saved locally in browser', 'success');
+
+      const conv = getActiveConversation();
+      if (!conv) return;
+      const msgId = form.dataset.msgId;
+      conv.messages = conv.messages.filter((m) => m.id !== msgId);
+      Storage.saveConversations(state.conversations);
+      renderMessagesList(conv);
+      await runAssistantTurn(conv);
     });
 
     // Composer Input & Controls

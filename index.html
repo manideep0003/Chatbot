@@ -17,7 +17,7 @@
 
   <link rel="icon" type="image/svg+xml"
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%234F46E5'/%3E%3Cpath d='M9.5 24.5v-13l8.5 9.5 8.5-9.5v13' stroke='%23FFFFFF' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 
 <body>
@@ -129,7 +129,7 @@
           <span class="profile-avatar" id="profileAvatar">U</span>
           <span class="profile-meta sidebar-label">
             <span class="profile-name" id="profileName">Creator</span>
-            <span class="profile-plan" id="profileModelLabel">Gemini 2.5 Flash</span>
+            <span class="profile-plan" id="profileModelLabel">Gemini 3.5 Flash-Lite</span>
           </span>
           <svg class="profile-chevron sidebar-label" viewBox="0 0 16 16" fill="none" stroke="currentColor"
             stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -169,7 +169,7 @@
                   fill="var(--accent)" />
               </svg>
             </span>
-            <span class="gemini-badge__text" id="geminiBadgeText">Gemini 2.5 Flash</span>
+            <span class="gemini-badge__text" id="geminiBadgeText">Gemini 3.5 Flash-Lite</span>
             <span class="gemini-badge__dot" id="geminiBadgeDot"></span>
           </button>
 
@@ -332,8 +332,7 @@
               aria-label="Toggle API key visibility">Show</button>
           </div>
           <div class="setting-helper-row">
-            <p class="setting-helper">Stored locally in your browser (<code>localStorage</code>) and sent only to
-              Google's Gemini API.</p>
+            <p class="setting-helper">Stored locally in your browser (<code>localStorage</code>) or configured in <code>api-config.js</code>, and sent only to Google's Gemini API.</p>
             <button type="button" class="pill-btn" id="testApiKeyBtn">Test connection</button>
           </div>
           <p class="api-test-status hidden" id="apiTestStatus" role="status"></p>
@@ -344,10 +343,9 @@
           <div class="setting-group">
             <label for="modelSelect" class="setting-label">Gemini Model</label>
             <select id="modelSelect" class="setting-input setting-select">
-              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Fast & Smart)</option>
-              <option value="gemini-2.5-pro">Gemini 2.5 Pro (Deep Reasoning)</option>
-              <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
-              <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recommended)</option>
+              <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
+              <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option>
               <option value="custom">Custom model ID...</option>
             </select>
           </div>
@@ -361,7 +359,7 @@
         <div class="setting-group hidden" id="customModelGroup">
           <label for="customModelInput" class="setting-label">Custom Model ID</label>
           <input type="text" id="customModelInput" class="setting-input"
-            placeholder="e.g. gemini-2.5-flash-preview-05-20" spellcheck="false" />
+            placeholder="e.g. gemini-3.5-flash-lite" spellcheck="false" />
         </div>
 
         <!-- Temperature -->
@@ -414,12 +412,14 @@
   <!-- Toast Notification Stack -->
   <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="true"></div>
 
-  <!-- Classic scripts in dependency order (works cleanly via file:// and HTTP) -->
-  <script defer src="js/storage.js"></script>
-  <script defer src="js/markdown.js"></script>
-  <script defer src="js/gemini.js"></script>
-  <script defer src="js/orb.js"></script>
-  <script defer src="js/app.js"></script>
+  <!-- Classic scripts in dependency order (works cleanly via file:// and GitHub Pages) -->
+  <script defer src="./api-config.js"></script>
+  <script defer src="./env.js"></script>
+  <script defer src="./storage.js"></script>
+  <script defer src="./markdown.js"></script>
+  <script defer src="./gemini.js"></script>
+  <script defer src="./orb.js"></script>
+  <script defer src="./app.js"></script>
 </body>
 
 </html>

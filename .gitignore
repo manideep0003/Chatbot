@@ -1,15 +1,8 @@
-# Environment & Secrets
+# Local API Key & Environment Files (never commit!)
+env.js
+api-config.local.js
 .env
 .env.*
-!.env.example
-
-# Dependencies
-node_modules/
-
-# Logs
-logs/
-*.log
-npm-debug.log*
 
 # OS & Editor Artifacts
 .DS_Store
@@ -17,7 +10,7 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Runtime Temp Files
-tmp/
+# Logs & Temp Files
+*.log
 *.tmp
-
+tmp/

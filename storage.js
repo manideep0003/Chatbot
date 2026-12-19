@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MANDY — Local Storage & Conversation Persistence
+   MANDY — Local Storage & Conversation Persistence (Static Frontend)
    ========================================================================== */
 
 (function (global) {
@@ -9,8 +9,14 @@
     sidebarCollapsed: 'nexa_ai_sidebar_collapsed_v1'
   };
 
+  const configDefaultModel =
+    global.MANDY_CONFIG && global.MANDY_CONFIG.DEFAULT_MODEL
+      ? global.MANDY_CONFIG.DEFAULT_MODEL
+      : 'gemini-3.5-flash-lite';
+
   const DEFAULT_SETTINGS = {
-    model: 'gemini-3.5-flash-lite',
+    apiKey: '',
+    model: configDefaultModel,
     customModel: '',
     displayName: 'Creator',
     temperature: 0.7,
@@ -47,18 +53,38 @@
     }
   }
 
+  const DEPRECATED_MODELS = new Set([
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-pro',
+    'gemini-2.0-flash',
+    'gemini-1.5-pro'
+  ]);
+
   function getSettings() {
     const stored = safeReadJSON(KEYS.settings, {});
     const merged = { ...DEFAULT_SETTINGS, ...stored };
-    delete merged.apiKey; // Never keep API keys in browser storage
+    if (DEPRECATED_MODELS.has(merged.model)) {
+      merged.model = DEFAULT_SETTINGS.model;
+      safeWriteJSON(KEYS.settings, merged);
+    }
     return merged;
   }
 
   function saveSettings(next) {
     const merged = { ...DEFAULT_SETTINGS, ...next };
-    delete merged.apiKey; // Never persist API keys in browser storage
     safeWriteJSON(KEYS.settings, merged);
     return merged;
+  }
+
+  function getEffectiveApiKey(settings) {
+    const localKey = settings && typeof settings.apiKey === 'string' ? settings.apiKey.trim() : '';
+    if (localKey) return localKey;
+    const configKey =
+      global.MANDY_CONFIG && typeof global.MANDY_CONFIG.GEMINI_API_KEY === 'string'
+        ? global.MANDY_CONFIG.GEMINI_API_KEY.trim()
+        : '';
+    return configKey;
   }
 
   function getEffectiveModel(settings) {
@@ -71,13 +97,9 @@
 
   function formatModelLabel(modelId) {
     const map = {
-      'gemini-3.5-flash': 'Gemini 3.5 Flash',
       'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
-      'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite',
-      'gemini-2.5-flash': 'Gemini 2.5 Flash',
-      'gemini-2.5-pro': 'Gemini 2.5 Pro',
-      'gemini-2.0-flash': 'Gemini 2.0 Flash',
-      'gemini-1.5-pro': 'Gemini 1.5 Pro'
+      'gemini-3.5-flash': 'Gemini 3.5 Flash',
+      'gemini-3.1-flash-lite': 'Gemini 3.1 Flash-Lite'
     };
     return map[modelId] || modelId;
   }
@@ -89,7 +111,6 @@
   }
 
   function saveConversations(list) {
-    // Strip large binary base64 previews only if quota exceeded; first try full save
     if (safeWriteJSON(KEYS.conversations, list)) return true;
     const trimmed = list.map((conv) => ({
       ...conv,
@@ -158,9 +179,9 @@
   function exportConversationMarkdown(conv) {
     const lines = [
       `# ${conv.title || 'MANDY Conversation'}`,
-      ``,
+      '',
       `_Exported on ${new Date().toLocaleString()} · Powered by Google Gemini_`,
-      ``
+      ''
     ];
     for (const msg of conv.messages || []) {
       const roleLabel = msg.role === 'user' ? '### You' : `### MANDY${msg.model ? ` (${msg.model})` : ''}`;
@@ -186,6 +207,7 @@
     generateId,
     getSettings,
     saveSettings,
+    getEffectiveApiKey,
     getEffectiveModel,
     formatModelLabel,
     getConversations,
