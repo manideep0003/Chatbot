@@ -15,7 +15,6 @@
       : 'gemini-3.5-flash-lite';
 
   const DEFAULT_SETTINGS = {
-    apiKey: '',
     model: configDefaultModel,
     customModel: '',
     displayName: 'Creator',
@@ -64,6 +63,7 @@
   function getSettings() {
     const stored = safeReadJSON(KEYS.settings, {});
     const merged = { ...DEFAULT_SETTINGS, ...stored };
+    delete merged.apiKey;
     if (DEPRECATED_MODELS.has(merged.model)) {
       merged.model = DEFAULT_SETTINGS.model;
       safeWriteJSON(KEYS.settings, merged);
@@ -73,18 +73,17 @@
 
   function saveSettings(next) {
     const merged = { ...DEFAULT_SETTINGS, ...next };
+    delete merged.apiKey;
     safeWriteJSON(KEYS.settings, merged);
     return merged;
   }
 
-  function getEffectiveApiKey(settings) {
-    const localKey = settings && typeof settings.apiKey === 'string' ? settings.apiKey.trim() : '';
-    if (localKey) return localKey;
-    const configKey =
-      global.MANDY_CONFIG && typeof global.MANDY_CONFIG.GEMINI_API_KEY === 'string'
-        ? global.MANDY_CONFIG.GEMINI_API_KEY.trim()
+  function getWorkerUrl() {
+    const url =
+      global.MANDY_CONFIG && typeof global.MANDY_CONFIG.WORKER_URL === 'string'
+        ? global.MANDY_CONFIG.WORKER_URL.trim()
         : '';
-    return configKey;
+    return url || 'https://nexaai.vu-cse-241fa04643.workers.dev/';
   }
 
   function getEffectiveModel(settings) {
@@ -207,7 +206,7 @@
     generateId,
     getSettings,
     saveSettings,
-    getEffectiveApiKey,
+    getWorkerUrl,
     getEffectiveModel,
     formatModelLabel,
     getConversations,

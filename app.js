@@ -37,7 +37,7 @@
     'chatView', 'messagesList', 'scrollBottomBtn', 'composerCard',
     'attachmentsBar', 'fileInput', 'attachBtn', 'messageInput', 'micBtn',
     'sendBtn', 'settingsModal', 'closeSettingsBtn', 'cancelSettingsBtn',
-    'saveSettingsBtn', 'apiKeyInput', 'toggleApiKeyVisBtn', 'testApiKeyBtn',
+    'saveSettingsBtn', 'testApiKeyBtn',
     'apiTestStatus', 'modelSelect', 'customModelGroup', 'customModelInput',
     'displayNameInput', 'temperatureSlider', 'temperatureValue',
     'systemPromptInput', 'streamingToggle', 'exportAllBtn', 'clearAllChatsBtn',
@@ -183,7 +183,6 @@
     const { displayName } = state.settings;
     const modelId = Storage.getEffectiveModel(state.settings);
     const modelLabel = Storage.formatModelLabel(modelId);
-    const hasKey = Boolean(Storage.getEffectiveApiKey(state.settings));
 
     const cleanName = (displayName || 'Creator').trim() || 'Creator';
     dom.profileName.textContent = cleanName;
@@ -191,13 +190,10 @@
     dom.profileModelLabel.textContent = modelLabel;
     dom.geminiBadgeText.textContent = modelLabel;
 
-    const statusTitle = hasKey
-      ? `Connected · ${modelLabel}`
-      : 'API key required — click to configure in Settings or api-config.js';
-
-    dom.sidebarStatusDot.classList.toggle('is-ready', hasKey);
+    const statusTitle = `Powered by ${modelLabel} via Cloudflare Worker`;
+    dom.sidebarStatusDot.classList.add('is-ready');
     dom.sidebarStatusDot.title = statusTitle;
-    dom.geminiBadgeDot.classList.toggle('is-ready', hasKey);
+    dom.geminiBadgeDot.classList.add('is-ready');
     dom.geminiStatusBadge.title = statusTitle;
   }
 
@@ -430,29 +426,6 @@
       );
     }
 
-    // Assistant Setup Card (when no API key configured)
-    if (msg.isSetupCard) {
-      return (
-        `<article class="message message--assistant" data-msg-id="${Markdown.escapeHtml(msg.id)}">` +
-          `<div class="assistant-row">` +
-            `<div class="assistant-avatar">${ICONS.nexaSpark}</div>` +
-            `<div class="assistant-body">` +
-              `<div class="assistant-header"><span class="assistant-name">MANDY</span><span class="assistant-model-pill">Setup required</span></div>` +
-              `<div class="inline-card">` +
-                `<div class="inline-card__title">Connect your Google Gemini API key</div>` +
-                `<p class="inline-card__desc">Paste your API key below to unlock live Gemini streaming. It stays locally in your browser's <code>localStorage</code> and your prompt will run automatically.</p>` +
-                `<form class="inline-card__form" data-action="inline-key-form" data-msg-id="${Markdown.escapeHtml(msg.id)}">` +
-                  `<input type="password" class="setting-input" placeholder="AIzaSy..." autocomplete="off" spellcheck="false" required />` +
-                  `<button type="submit" class="primary-btn">Save &amp; Send</button>` +
-                `</form>` +
-                `<p class="setting-helper" style="margin-top:10px;">Need a free key? <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Create one in Google AI Studio ↗</a></p>` +
-              `</div>` +
-            `</div>` +
-          `</div>` +
-        `</article>`
-      );
-    }
-
     // Assistant Error Card
     if (msg.isError) {
       return (
@@ -594,22 +567,6 @@
     const modelId = Storage.getEffectiveModel(state.settings);
     const modelLabel = Storage.formatModelLabel(modelId);
 
-    // If no API key configured in Settings or api-config.js, show inline setup card
-    if (!Storage.getEffectiveApiKey(state.settings)) {
-      const setupMsg = {
-        id: Storage.generateId('msg'),
-        role: 'assistant',
-        isSetupCard: true,
-        content: '',
-        timestamp: Date.now()
-      };
-      conv.messages.push(setupMsg);
-      Storage.saveConversations(state.conversations);
-      updateAssistantMessageDom(setupMsg, false);
-      scrollToBottom(true);
-      return;
-    }
-
     // Build full multi-turn conversation history prior to this assistant turn
     const contextMessages = conv.messages.filter((m) => !m.isError && !m.isSetupCard);
 
@@ -676,9 +633,6 @@
           renderMessagesList(conv);
         }
         showToast('Generation stopped');
-      } else if (err.code === 'MISSING_API_KEY') {
-        assistantMsg.isSetupCard = true;
-        updateAssistantMessageDom(assistantMsg, false);
       } else {
         assistantMsg.isError = true;
         assistantMsg.content = err.message || 'Could not complete the request.';
@@ -879,16 +833,6 @@
      ------------------------------------------------------------------------ */
   function openSettingsModal() {
     const s = state.settings;
-    dom.apiKeyInput.disabled = false;
-    dom.apiKeyInput.value = s.apiKey || '';
-    dom.apiKeyInput.type = 'password';
-    dom.apiKeyInput.placeholder =
-      window.MANDY_CONFIG && window.MANDY_CONFIG.GEMINI_API_KEY
-        ? 'Using key from api-config.js (or enter override)'
-        : 'AIzaSy...';
-    dom.toggleApiKeyVisBtn.disabled = false;
-    dom.toggleApiKeyVisBtn.textContent = 'Show';
-
     const presetModels = [
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
@@ -923,7 +867,6 @@
   function saveSettingsFromModal() {
     const modelChoice = dom.modelSelect.value;
     const nextSettings = {
-      apiKey: dom.apiKeyInput.value.trim(),
       model: modelChoice,
       customModel: dom.customModelInput.value.trim(),
       displayName: dom.displayNameInput.value.trim() || 'Creator',
@@ -940,18 +883,17 @@
   }
 
   async function runConnectionTest() {
-    const key = dom.apiKeyInput.value.trim();
     const model =
       dom.modelSelect.value === 'custom'
         ? dom.customModelInput.value.trim()
         : dom.modelSelect.value;
 
     dom.apiTestStatus.className = 'api-test-status is-pending';
-    dom.apiTestStatus.textContent = 'Testing connection to Gemini API...';
+    dom.apiTestStatus.textContent = 'Testing Cloudflare Worker connection...';
     dom.apiTestStatus.classList.remove('hidden');
     dom.testApiKeyBtn.disabled = true;
 
-    const result = await Gemini.testConnection(key, model);
+    const result = await Gemini.testConnection(model);
     dom.testApiKeyBtn.disabled = false;
     dom.apiTestStatus.className = `api-test-status ${result.ok ? 'is-ok' : 'is-err'}`;
     dom.apiTestStatus.textContent = result.message;
@@ -1044,11 +986,6 @@
       if (e.target === dom.settingsModal) closeSettingsModal();
     });
 
-    dom.toggleApiKeyVisBtn.addEventListener('click', () => {
-      const isHidden = dom.apiKeyInput.type === 'password';
-      dom.apiKeyInput.type = isHidden ? 'text' : 'password';
-      dom.toggleApiKeyVisBtn.textContent = isHidden ? 'Hide' : 'Show';
-    });
     dom.testApiKeyBtn.addEventListener('click', runConnectionTest);
 
     dom.modelSelect.addEventListener('change', () => {
@@ -1072,7 +1009,7 @@
         showToast('History is already empty');
         return;
       }
-      if (!window.confirm('Delete all conversations permanently? Your API key and settings will be preserved.')) {
+      if (!window.confirm('Delete all conversations permanently? Your preferences will be preserved.')) {
         return;
       }
       abortActiveStream();
@@ -1151,28 +1088,6 @@
       } else if (action === 'save-edit') {
         saveEditedMessage(msgId);
       }
-    });
-
-    // Inline API Key Setup Form Submission (stored locally in browser localStorage)
-    dom.messagesList.addEventListener('submit', async (e) => {
-      const form = e.target.closest('[data-action="inline-key-form"]');
-      if (!form) return;
-      e.preventDefault();
-      const input = form.querySelector('input');
-      const key = input ? input.value.trim() : '';
-      if (!key) return;
-
-      state.settings = Storage.saveSettings({ ...state.settings, apiKey: key });
-      syncProfileAndStatusUI();
-      showToast('Gemini API key saved locally in browser', 'success');
-
-      const conv = getActiveConversation();
-      if (!conv) return;
-      const msgId = form.dataset.msgId;
-      conv.messages = conv.messages.filter((m) => m.id !== msgId);
-      Storage.saveConversations(state.conversations);
-      renderMessagesList(conv);
-      await runAssistantTurn(conv);
     });
 
     // Composer Input & Controls

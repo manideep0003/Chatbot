@@ -1,11 +1,9 @@
 /* ==========================================================================
-   MANDY — Direct Google Gemini REST API Client (Fetch API)
-   Zero backend required · Uses generateContent REST endpoint directly.
+   MANDY — Cloudflare Worker Gemini Client (Fetch API)
+   All requests go through the Cloudflare Worker; API keys stay on the server.
    ========================================================================== */
 
 (function (global) {
-  const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-
   function buildContents(messages) {
     const contents = [];
 
@@ -45,7 +43,9 @@
   }
 
   function buildPayload(messages, settings) {
+    const model = global.NexaStorage.getEffectiveModel(settings) || 'gemini-3.5-flash-lite';
     const payload = {
+      model,
       contents: buildContents(messages),
       generationConfig: {
         temperature:
@@ -63,6 +63,10 @@
   }
 
   function extractTextFromResponse(json) {
+    // Support both raw Gemini generateContent responses and simplified { reply / text } wrappers
+    if (json && typeof json.reply === 'string') return json.reply;
+    if (json && typeof json.text === 'string') return json.text;
+
     const candidate = json && json.candidates && json.candidates[0];
     if (!candidate || !candidate.content || !Array.isArray(candidate.content.parts)) {
       return '';
@@ -72,51 +76,54 @@
       .join('');
   }
 
-  function parseApiError(status, bodyText) {
+  function parseWorkerError(status, bodyText) {
     let serverMsg = '';
     try {
       const parsed = JSON.parse(bodyText);
-      serverMsg = parsed && parsed.error && parsed.error.message ? parsed.error.message : '';
+      if (parsed && typeof parsed.error === 'string') {
+        serverMsg = parsed.error;
+      } else if (parsed && parsed.error && parsed.error.message) {
+        serverMsg = parsed.error.message;
+      } else if (parsed && typeof parsed.message === 'string') {
+        serverMsg = parsed.message;
+      }
     } catch {
       // Fallback below
     }
 
     if (status === 400) {
-      return serverMsg || 'Bad request (400). Please check your message format, API key, or model parameters.';
+      return serverMsg || 'Bad request (400). Please check your message format or model parameters.';
     }
     if (status === 401 || status === 403) {
-      return serverMsg || 'Access denied (403). Your Gemini API key was rejected or lacks permission for this model.';
+      if (serverMsg && serverMsg.toLowerCase().includes('origin')) {
+        return `Origin blocked by Cloudflare Worker (${window.location.origin}). Allow this origin in your Worker CORS settings.`;
+      }
+      return serverMsg || 'Access denied (403) by the Cloudflare Worker or Gemini API.';
     }
     if (status === 404) {
-      return serverMsg || 'Model not found (404). Make sure the model is set to gemini-3.5-flash-lite in Settings.';
+      return serverMsg || 'Gemini model not found (404). Update the model endpoint in your Cloudflare Worker to gemini-3.5-flash-lite.';
     }
     if (status === 429) {
       return 'Gemini API quota or rate limit exceeded (429). Please wait a moment and try again.';
     }
     if (status >= 500) {
-      return `Google Gemini server error (${status}). Please try again in a moment.`;
+      return serverMsg || `Service error (${status}). Please try again in a moment.`;
     }
-    return serverMsg || `Gemini API returned HTTP ${status}.`;
+    return serverMsg || `Worker returned HTTP ${status}.`;
   }
 
   async function generate({ messages, settings, signal }) {
-    const apiKey = global.NexaStorage.getEffectiveApiKey(settings);
-    if (!apiKey) {
-      const err = new Error('MISSING_API_KEY');
-      err.code = 'MISSING_API_KEY';
-      throw err;
-    }
-
+    const workerUrl = global.NexaStorage.getWorkerUrl();
     const model = global.NexaStorage.getEffectiveModel(settings) || 'gemini-3.5-flash-lite';
     const payload = buildPayload(messages, settings);
+
     if (payload.contents.length === 0) {
       throw new Error('Please enter a message before sending.');
     }
 
-    const url = `${BASE_URL}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     let res;
     try {
-      res = await fetch(url, {
+      res = await fetch(workerUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -124,12 +131,12 @@
       });
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
-      throw new Error('Network error while connecting to Google Gemini. Please check your internet connection.');
+      throw new Error('Network or CORS error while connecting to the MANDY Cloudflare Worker. Please check your connection.');
     }
 
     if (!res.ok) {
       const text = await res.text();
-      const apiErr = new Error(parseApiError(res.status, text));
+      const apiErr = new Error(parseWorkerError(res.status, text));
       apiErr.status = res.status;
       if (res.status === 429) apiErr.code = 'RATE_LIMITED';
       throw apiErr;
@@ -148,19 +155,15 @@
     return { reply, model };
   }
 
-  async function testConnection(apiKey, model) {
-    const cleanKey = (apiKey || '').trim() || global.NexaStorage.getEffectiveApiKey();
-    if (!cleanKey) {
-      return { ok: false, message: 'Enter your Gemini API key first.' };
-    }
-
+  async function testConnection(model) {
+    const workerUrl = global.NexaStorage.getWorkerUrl();
     const targetModel = model || global.NexaStorage.getEffectiveModel(global.NexaStorage.getSettings());
     try {
-      const url = `${BASE_URL}/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
-      const res = await fetch(url, {
+      const res = await fetch(workerUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          model: targetModel,
           contents: [{ role: 'user', parts: [{ text: 'Respond with exactly: OK' }] }],
           generationConfig: { maxOutputTokens: 8, temperature: 0 }
         })
@@ -168,12 +171,17 @@
 
       if (!res.ok) {
         const text = await res.text();
-        return { ok: false, message: parseApiError(res.status, text) };
+        return { ok: false, message: parseWorkerError(res.status, text) };
       }
 
-      return { ok: true, message: `Connected successfully to ${targetModel}.` };
+      const json = await res.json();
+      const reply = extractTextFromResponse(json).trim();
+      if (!reply) {
+        return { ok: false, message: 'Worker responded, but Gemini returned an empty reply.' };
+      }
+      return { ok: true, message: `Connected via Cloudflare Worker (${targetModel}).` };
     } catch (err) {
-      return { ok: false, message: (err && err.message) || 'Network error while reaching Gemini API.' };
+      return { ok: false, message: (err && err.message) || 'Network error while reaching Cloudflare Worker.' };
     }
   }
 
@@ -182,4 +190,3 @@
     testConnection
   };
 })(window);
-

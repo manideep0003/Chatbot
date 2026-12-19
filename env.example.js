@@ -1,10 +1,9 @@
 /* ==========================================================================
-   MANDY — Environment Template
-   Copy this file to `env.js` and paste your Gemini API key inside `env.js`.
-   `env.js` is listed in .gitignore and will NOT be pushed to GitHub.
+   MANDY — Optional Local Config Template
+   Copy to `env.js` only if you want to override WORKER_URL locally.
+   Never put API keys in frontend files — store them in Cloudflare secrets.
    ========================================================================== */
 
 window.MANDY_CONFIG = Object.assign({}, window.MANDY_CONFIG, {
-  GEMINI_API_KEY: 'your_gemini_api_key_here'
+  WORKER_URL: 'https://nexaai.vu-cse-241fa04643.workers.dev/'
 });
-

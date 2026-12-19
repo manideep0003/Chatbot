@@ -1,16 +1,10 @@
 /* ==========================================================================
-   MANDY — Static Gemini API Configuration
-   --------------------------------------------------------------------------
-   Option 1: Paste your Google Gemini API key below for local/private use.
-   Option 2: Leave GEMINI_API_KEY empty when deploying to GitHub Pages and
-             enter your key directly in MANDY's Settings (saved in your
-             browser's localStorage so your key is never committed to git).
-
-   Get a key at: https://aistudio.google.com/apikey
+   MANDY — Cloudflare Worker Configuration
+   All Gemini requests are proxied securely through your Cloudflare Worker.
+   No Gemini API key is ever stored or exposed in the frontend.
    ========================================================================== */
 
 window.MANDY_CONFIG = {
-  GEMINI_API_KEY: '',
+  WORKER_URL: 'https://nexaai.vu-cse-241fa04643.workers.dev/',
   DEFAULT_MODEL: 'gemini-3.5-flash-lite'
 };
-
