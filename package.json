@@ -1,0 +1,29 @@
+{
+  "name": "mandy-backend",
+  "version": "1.0.0",
+  "description": "Production-ready Node.js & Express backend for MANDY powered by the official Google GenAI SDK (@google/genai).",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --watch server/server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "gemini",
+    "google-genai",
+    "express",
+    "chatbot",
+    "mandy"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0"
+  }
+}
